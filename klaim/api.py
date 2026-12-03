@@ -7,6 +7,7 @@ from rest_framework import mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
+from rest_framework.authentication import SessionAuthentication
 
 from . import integrations, services, utils
 from .models import (
@@ -46,10 +47,15 @@ def _status_filter(queryset, request):
     value = request.query_params.get("status", "")
     return queryset.filter(status=value) if value in ClaimStatus.values else queryset
 
+class CsrfExemptSessionAuthentication(SessionAuthentication):
+    """Sesi yang sama dengan web, tanpa cek CSRF (klien mobile bukan browser)."""
+
+    def enforce_csrf(self, request):
+        return
+
 
 class ClaimViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    """The recipient's own claims: list, detail, create, cancel, and claim-form data."""
-
+    authentication_classes = [CsrfExemptSessionAuthentication]
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = ClaimPagination
     lookup_value_regex = "[0-9]+"
@@ -122,15 +128,42 @@ class ClaimViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
             "location": location_payload(donation.pickup_location),
         })
 
+    @action(detail=False, methods=["get"])
+    def role(self, request):
+        """GET /klaim/api/claim/role/: 'penerima', 'donor', atau null."""
+        if integrations.get_recipient_profile(request.user):
+            value = "penerima"
+        elif integrations.is_donor(request.user):
+            value = "donor"
+        else:
+            value = None
+        return Response({"role": value})
+
 
 class IncomingClaimViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     """Claims on the donor's own donations: list, summary stats, and code verification."""
 
+    authentication_classes = [CsrfExemptSessionAuthentication]
     permission_classes = [permissions.IsAuthenticated, IsDonor]
     pagination_class = ClaimPagination
     serializer_class = IncomingClaimSerializer
     lookup_value_regex = "[0-9]+"
 
+    def destroy(self, request, *args, **kwargs):
+        """DELETE /klaim/api/incoming/<id>/: hapus klaim yang tidak diambil."""
+        services.expire_overdue_claims()
+        with transaction.atomic():
+            claim = get_object_or_404(
+                Claim.objects.select_for_update(), pk=kwargs["pk"], donor=request.user
+            )
+            if claim.status not in (ClaimStatus.EXPIRED, ClaimStatus.CANCELLED):
+                return Response(
+                    {"detail": "Hanya klaim yang tidak diambil yang bisa dihapus."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            claim.delete()
+        return Response({"detail": "Klaim berhasil dihapus."})
+    
     def get_queryset(self):
         services.expire_overdue_claims()
         queryset = Claim.objects.filter(donor=self.request.user).select_related(

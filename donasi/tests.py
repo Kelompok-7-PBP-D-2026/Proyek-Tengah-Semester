@@ -1,4 +1,5 @@
 from datetime import datetime, time, timedelta
+import json
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
@@ -276,6 +277,40 @@ class DonasiTests(TestCase):
         donation = Donasi.objects.get(pk=response.data["id"])
         self.assertEqual(donation.donor, self.owner)
         self.assertTrue(response.data["can_edit"])
+
+    def test_drf_session_login_csrf_and_owner_crud(self):
+        """Uji login Django, sesi dan CSRF sungguhan dalam database test terisolasi."""
+        client = Client(enforce_csrf_checks=True)
+        client.get(reverse('login'))
+        csrf = client.cookies['csrftoken'].value
+        login = client.post(reverse('login'), {'username': 'donor', 'password': 'password123'}, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(login.status_code, 302)
+        csrf = client.cookies['csrftoken'].value
+        list_url = reverse('donasi:api-donasi-list')
+        body = json.dumps(self.drf_payload())
+
+        denied = client.post(list_url, data=body, content_type='application/json')
+        self.assertEqual(denied.status_code, 403)
+        created = client.post(list_url, data=body, content_type='application/json', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(created.status_code, 201)
+        item_id = created.json()['id']
+        self.assertEqual(Donasi.objects.get(pk=item_id).donor_id, self.owner.pk)
+        mine = client.get(list_url, {'mine': '1'})
+        self.assertIn(item_id, [item['id'] for item in mine.json()])
+
+        detail_url = reverse('donasi:api-donasi-detail', args=[item_id])
+        other = Client(enforce_csrf_checks=True)
+        other.get(reverse('login'))
+        other.post(reverse('login'), {'username': 'donor_lain', 'password': 'password123'}, HTTP_X_CSRFTOKEN=other.cookies['csrftoken'].value)
+        other_csrf = other.cookies['csrftoken'].value
+        forbidden = other.patch(detail_url, data=json.dumps({'nama': 'Tidak boleh'}), content_type='application/json', HTTP_X_CSRFTOKEN=other_csrf)
+        self.assertEqual(forbidden.status_code, 403)
+        updated = client.patch(detail_url, data=json.dumps({'nama': 'Roti baru'}), content_type='application/json', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()['nama'], 'Roti baru')
+        deleted = client.delete(detail_url, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(deleted.status_code, 204)
+        self.assertFalse(Donasi.objects.filter(pk=item_id).exists())
 
     def test_drf_recipient_cannot_create_donation(self):
         self.api_client.force_authenticate(user=self.recipient)

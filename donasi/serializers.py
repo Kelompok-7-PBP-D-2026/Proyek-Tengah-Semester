@@ -67,6 +67,14 @@ class DonasiSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Pilih lokasi pengambilan yang tersedia.")
         return value
 
+    def validate_foto(self, value):
+        if value.size > 5 * 1024 * 1024:
+            raise serializers.ValidationError('Ukuran foto maksimal 5 MB.')
+        if value.image.format not in {'JPEG', 'PNG'}:
+            raise serializers.ValidationError('Gunakan foto berformat JPG atau PNG.')
+        value.name = 'foto.jpg' if value.image.format == 'JPEG' else 'foto.png'
+        return value
+
     def validate(self, attrs):
         instance = self.instance
         start = attrs.get("waktu_tersedia", getattr(instance, "waktu_tersedia", None))

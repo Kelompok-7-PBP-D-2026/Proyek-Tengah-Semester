@@ -1,10 +1,11 @@
 from datetime import datetime, time, timedelta
 from io import BytesIO
+from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
@@ -17,6 +18,7 @@ from venue.models import UnitVenue, Venue
 
 from .forms import DonasiForm
 from .models import Donasi
+from .serializers import DonasiSerializer
 
 
 class DonasiTests(TestCase):
@@ -287,6 +289,26 @@ class DonasiTests(TestCase):
         self.api_client.force_authenticate(user=self.owner)
         response = self.api_client.patch(reverse('donasi:api-donasi-detail', args=[self.item.pk]), {'jumlah_porsi': 0}, format='json')
         self.assertEqual(response.status_code, 200)
+
+    def test_drf_photo_validation_matches_web_rules(self):
+        good = DonasiSerializer(data={**self.drf_payload(), 'foto': self.image_upload('PNG')})
+        gif = DonasiSerializer(data={**self.drf_payload(), 'foto': self.image_upload('GIF')})
+        large_image = self.image_upload('PNG')
+        large = SimpleUploadedFile('large.png', large_image.read() + b'\0' * (5 * 1024 * 1024), content_type='image/png')
+        oversized = DonasiSerializer(data={**self.drf_payload(), 'foto': large})
+        self.assertTrue(good.is_valid(), good.errors)
+        self.assertFalse(gif.is_valid())
+        self.assertIn('foto', gif.errors)
+        self.assertFalse(oversized.is_valid())
+        self.assertIn('foto', oversized.errors)
+
+    def test_drf_donor_can_upload_photo_with_multipart(self):
+        self.api_client.force_authenticate(user=self.owner)
+        with TemporaryDirectory() as media_dir, override_settings(MEDIA_ROOT=media_dir):
+            response = self.api_client.post(reverse('donasi:api-donasi-list'), {**self.drf_payload(), 'foto': self.image_upload('PNG')}, format='multipart')
+            self.assertEqual(response.status_code, 201)
+            self.assertTrue(response.data['foto_url'])
+            self.assertTrue(Donasi.objects.get(pk=response.data['id']).foto.storage.exists(Donasi.objects.get(pk=response.data['id']).foto.name))
 
     def test_drf_only_owner_can_update_or_delete_donation(self):
         detail_url = reverse("donasi:api-donasi-detail", args=[self.item.pk])

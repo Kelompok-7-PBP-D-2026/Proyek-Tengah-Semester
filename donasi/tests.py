@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
@@ -153,6 +155,18 @@ class DonasiTests(TestCase):
         self.assertEqual(item["status_tampilan"], "Tersedia")
         self.assertIn("foto_url", item)
         self.assertFalse(item["can_edit"])
+
+    def test_drf_donor_role_query_does_not_grow_per_donation(self):
+        for index in range(8):
+            self.create_donation(nama=f"Makanan {index}")
+        self.api_client.force_authenticate(user=self.owner)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.api_client.get(reverse("donasi:api-donasi-list"))
+        role_queries = [query for query in queries if 'profil_profildonor' in query['sql'].lower()]
+        self.assertEqual(response.status_code, 200)
+        self.assertGreaterEqual(len(response.data), 9)
+        self.assertTrue(all(item['can_edit'] for item in response.data))
+        self.assertEqual(len(role_queries), 1)
 
     def test_drf_list_allows_local_flutter_web_origin(self):
         response = self.api_client.get(

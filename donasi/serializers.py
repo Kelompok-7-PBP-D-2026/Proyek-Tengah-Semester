@@ -2,6 +2,7 @@
 from rest_framework import serializers
 from django.utils import timezone
 from django.urls import reverse
+from django.utils.functional import cached_property
 
 from .models import Donasi
 from .permissions import is_donor
@@ -50,9 +51,14 @@ class DonasiSerializer(serializers.ModelSerializer):
             return None
         return reverse('donasi:foto', args=[obj.pk])
 
+    @cached_property
+    def _request_is_donor(self):
+        request = self.context.get("request")
+        return bool(request and is_donor(request.user))
+
     def get_can_edit(self, obj):
         request = self.context.get("request")
-        return bool(request and is_donor(request.user) and obj.donor_id == request.user.id)
+        return bool(self._request_is_donor and obj.donor_id == request.user.id)
 
     def validate_nama(self, value):
         value = value.strip()

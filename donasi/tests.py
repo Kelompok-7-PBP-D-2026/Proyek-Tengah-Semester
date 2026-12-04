@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from io import BytesIO
 from zoneinfo import ZoneInfo
 
@@ -163,6 +163,78 @@ class DonasiTests(TestCase):
             response["Access-Control-Allow-Origin"],
             "http://localhost:62050",
         )
+
+    def test_drf_list_filters_public_donations(self):
+        now = timezone.now()
+        today_item = self.create_donation(
+            nama="Nasi hari ini",
+            jumlah_porsi=5,
+            waktu_tersedia=now - timedelta(minutes=30),
+            waktu_akhir_pengambilan=now + timedelta(hours=2),
+        )
+        wib = ZoneInfo("Asia/Jakarta")
+        tomorrow = timezone.localdate(now, wib) + timedelta(days=1)
+        tomorrow_start = timezone.make_aware(
+            datetime.combine(tomorrow, time(hour=10)), wib
+        )
+        tomorrow_item = self.create_donation(
+            nama="Roti besok",
+            lokasi="Balairung UI",
+            waktu_tersedia=tomorrow_start,
+            waktu_akhir_pengambilan=tomorrow_start + timedelta(hours=2),
+        )
+        out_of_stock = self.create_donation(
+            nama="Donasi habis",
+            jumlah_porsi=0,
+            waktu_tersedia=now - timedelta(minutes=30),
+            waktu_akhir_pengambilan=now + timedelta(hours=2),
+        )
+        expired = self.create_donation(
+            nama="Donasi berakhir",
+            waktu_tersedia=now - timedelta(hours=3),
+            waktu_akhir_pengambilan=now - timedelta(hours=1),
+        )
+        list_url = reverse("donasi:api-donasi-list")
+
+        search_response = self.api_client.get(list_url, {"q": "hari ini"})
+        location_response = self.api_client.get(list_url, {"lokasi": "Balairung UI"})
+        available_response = self.api_client.get(list_url, {"status": "tersedia"})
+        out_of_stock_response = self.api_client.get(list_url, {"status": "habis"})
+        today_response = self.api_client.get(list_url, {"waktu": "hari_ini"})
+        tomorrow_response = self.api_client.get(list_url, {"waktu": "besok"})
+        public_names = [item["nama"] for item in self.api_client.get(list_url).data]
+
+        self.assertEqual([item["id"] for item in search_response.data], [today_item.pk])
+        self.assertEqual([item["id"] for item in location_response.data], [tomorrow_item.pk])
+        self.assertIn(today_item.pk, [item["id"] for item in available_response.data])
+        self.assertNotIn(out_of_stock.pk, [item["id"] for item in available_response.data])
+        self.assertEqual([item["id"] for item in out_of_stock_response.data], [out_of_stock.pk])
+        self.assertIn(today_item.pk, [item["id"] for item in today_response.data])
+        self.assertIn(tomorrow_item.pk, [item["id"] for item in tomorrow_response.data])
+        self.assertNotIn(expired.nama, public_names)
+
+    def test_drf_mine_filter_requires_login_and_only_returns_owner_items(self):
+        expired_owner_item = self.create_donation(
+            nama="Donasi lama pemilik",
+            waktu_tersedia=timezone.now() - timedelta(hours=3),
+            waktu_akhir_pengambilan=timezone.now() - timedelta(hours=1),
+        )
+        other_item = self.create_donation(
+            donor=self.other_donor,
+            nama="Donasi donor lain",
+        )
+        list_url = reverse("donasi:api-donasi-list")
+
+        anonymous_response = self.api_client.get(list_url, {"mine": "1"})
+        self.api_client.force_authenticate(user=self.owner)
+        owner_response = self.api_client.get(list_url, {"mine": "1"})
+        owner_ids = [item["id"] for item in owner_response.data]
+
+        self.assertEqual(anonymous_response.status_code, 401)
+        self.assertEqual(owner_response.status_code, 200)
+        self.assertIn(self.item.pk, owner_ids)
+        self.assertIn(expired_owner_item.pk, owner_ids)
+        self.assertNotIn(other_item.pk, owner_ids)
 
     def test_drf_donor_can_create_its_own_donation(self):
         self.api_client.force_authenticate(user=self.owner)

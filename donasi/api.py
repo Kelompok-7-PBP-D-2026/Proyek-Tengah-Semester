@@ -4,18 +4,96 @@ Donor membuat/menyunting donasi lewat halaman web; API ini dipakai
 aplikasi mobile untuk menampilkan daftar/detail donasi. Penulisan
 melalui API juga diizinkan dan donor di-set otomatis dari sesi.
 """
-from rest_framework import viewsets
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from django.utils import timezone
+from rest_framework import status, viewsets
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
+from rest_framework.response import Response
+
+from klaim.services import expire_overdue_claims
 
 from .models import Donasi
 from .permissions import IsDonorOwnerOrReadOnly
 from .serializers import DonasiSerializer
 
+WIB = ZoneInfo("Asia/Jakarta")
+
 
 class DonasiViewSet(viewsets.ModelViewSet):
-    queryset = Donasi.objects.select_related("donor").all()
     serializer_class = DonasiSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsDonorOwnerOrReadOnly]
 
+    def list(self, request, *args, **kwargs):
+        """Tolak tab Donasi Saya jika belum ada sesi pengguna."""
+        if request.query_params.get("mine") == "1" and not request.user.is_authenticated:
+            return Response(
+                {"detail": "Masuk untuk melihat donasi sendiri."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        return super().list(request, *args, **kwargs)
+
+    def get_queryset(self):
+        """Samakan filter daftar mobile dengan daftar Donasi pada situs web."""
+        # Stok Donasi dapat berubah ketika klaim yang melewati batas waktu kedaluwarsa.
+        expire_overdue_claims()
+
+        request = self.request
+        now = timezone.now()
+        queryset = Donasi.objects.select_related("donor").order_by("-dibuat_pada", "-pk")
+        mine = request.query_params.get("mine") == "1"
+
+        if mine:
+            queryset = queryset.filter(donor=request.user)
+        else:
+            queryset = queryset.filter(waktu_akhir_pengambilan__gt=now)
+
+        query = request.query_params.get("q", "").strip()[:140]
+        if query:
+            queryset = queryset.filter(nama__icontains=query)
+
+        location = request.query_params.get("lokasi", "").strip()[:200]
+        if location:
+            queryset = queryset.filter(lokasi=location)
+
+        status = request.query_params.get("status", "")
+        if status == Donasi.Status.TERSEDIA:
+            queryset = queryset.filter(
+                jumlah_porsi__gt=0,
+                waktu_akhir_pengambilan__gt=now,
+            )
+        elif status == Donasi.Status.HABIS:
+            queryset = queryset.filter(jumlah_porsi=0)
+
+        start, end = _time_range(request.query_params.get("waktu", ""), now)
+        if start and end:
+            queryset = queryset.filter(
+                waktu_tersedia__lt=end,
+                waktu_akhir_pengambilan__gt=start,
+            )
+
+        return queryset
+
     def perform_create(self, serializer):
         serializer.save(donor=self.request.user)
+
+
+def _time_range(value, now):
+    """Mengubah filter waktu mobile menjadi rentang waktu berzona WIB."""
+    today = timezone.localdate(now, WIB)
+    if value == "hari_ini":
+        start_date, end_date = today, today + timedelta(days=1)
+    elif value == "besok":
+        start_date = today + timedelta(days=1)
+        end_date = start_date + timedelta(days=1)
+    elif value == "pekan_ini":
+        start_date = today
+        end_date = today + timedelta(days=7 - today.weekday())
+    else:
+        return None, None
+
+    return (
+        datetime.combine(start_date, time.min, tzinfo=WIB),
+        datetime.combine(end_date, time.min, tzinfo=WIB),
+    )

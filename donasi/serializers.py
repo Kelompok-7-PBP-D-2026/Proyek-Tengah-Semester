@@ -1,5 +1,6 @@
 """Serializer untuk endpoint DRF modul Donasi Makanan."""
 from rest_framework import serializers
+from django.utils import timezone
 
 from .models import Donasi
 from .permissions import is_donor
@@ -73,8 +74,12 @@ class DonasiSerializer(serializers.ModelSerializer):
             "waktu_akhir_pengambilan",
             getattr(instance, "waktu_akhir_pengambilan", None),
         )
+        if instance is None and attrs.get('jumlah_porsi') == 0:
+            raise serializers.ValidationError({'jumlah_porsi': 'Stok donasi baru harus minimal 1 porsi.'})
         if start and end and end <= start:
             raise serializers.ValidationError(
                 {"waktu_akhir_pengambilan": "Akhir pengambilan harus setelah waktu mulai pengambilan."}
             )
+        if end and end <= timezone.now():
+            raise serializers.ValidationError({'waktu_akhir_pengambilan': 'Akhir pengambilan harus di masa depan.'})
         return attrs

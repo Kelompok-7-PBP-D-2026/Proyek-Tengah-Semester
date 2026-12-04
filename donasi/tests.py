@@ -244,7 +244,7 @@ class DonasiTests(TestCase):
         detail_url = reverse("donasi:api-donasi-detail", args=[item.pk])
         self.assertEqual(self.api_client.get(detail_url).status_code, 200)
         self.api_client.force_authenticate(user=self.owner)
-        response = self.api_client.patch(detail_url, {"catatan": "Diperbarui"}, format="json")
+        response = self.api_client.patch(detail_url, {"catatan": "Diperbarui", "waktu_akhir_pengambilan": (timezone.now() + timedelta(hours=1)).isoformat()}, format="json")
         self.assertEqual(response.status_code, 200)
 
     def test_drf_donor_can_create_its_own_donation(self):
@@ -271,6 +271,22 @@ class DonasiTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+
+    def test_drf_validates_new_portions_and_past_deadlines(self):
+        self.api_client.force_authenticate(user=self.owner)
+        url = reverse('donasi:api-donasi-list')
+        zero = self.api_client.post(url, self.drf_payload(jumlah_porsi=0), format='json')
+        past_end = timezone.now() - timedelta(hours=1)
+        past = self.api_client.post(url, self.drf_payload(waktu_tersedia=(past_end - timedelta(hours=1)).isoformat(), waktu_akhir_pengambilan=past_end.isoformat()), format='json')
+        self.assertEqual(zero.status_code, 400)
+        self.assertIn('jumlah_porsi', zero.data)
+        self.assertEqual(past.status_code, 400)
+        self.assertIn('waktu_akhir_pengambilan', past.data)
+
+    def test_drf_edit_allows_zero_portions(self):
+        self.api_client.force_authenticate(user=self.owner)
+        response = self.api_client.patch(reverse('donasi:api-donasi-detail', args=[self.item.pk]), {'jumlah_porsi': 0}, format='json')
+        self.assertEqual(response.status_code, 200)
 
     def test_drf_only_owner_can_update_or_delete_donation(self):
         detail_url = reverse("donasi:api-donasi-detail", args=[self.item.pk])

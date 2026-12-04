@@ -42,6 +42,10 @@ class DonasiViewSet(viewsets.ModelViewSet):
         request = self.request
         now = timezone.now()
         queryset = Donasi.objects.select_related("donor").order_by("-dibuat_pada", "-pk")
+        # Filter daftar tidak boleh menyembunyikan detail atau menghalangi
+        # pemilik mengelola donasi yang sudah lewat.
+        if self.action != "list":
+            return queryset
         mine = request.query_params.get("mine") == "1"
 
         if mine:

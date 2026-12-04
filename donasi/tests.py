@@ -236,6 +236,17 @@ class DonasiTests(TestCase):
         self.assertIn(expired_owner_item.pk, owner_ids)
         self.assertNotIn(other_item.pk, owner_ids)
 
+    def test_drf_expired_detail_and_owner_edit_remain_accessible(self):
+        item = self.create_donation(
+            waktu_tersedia=timezone.now() - timedelta(hours=3),
+            waktu_akhir_pengambilan=timezone.now() - timedelta(hours=1),
+        )
+        detail_url = reverse("donasi:api-donasi-detail", args=[item.pk])
+        self.assertEqual(self.api_client.get(detail_url).status_code, 200)
+        self.api_client.force_authenticate(user=self.owner)
+        response = self.api_client.patch(detail_url, {"catatan": "Diperbarui"}, format="json")
+        self.assertEqual(response.status_code, 200)
+
     def test_drf_donor_can_create_its_own_donation(self):
         self.api_client.force_authenticate(user=self.owner)
 

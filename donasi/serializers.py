@@ -1,6 +1,7 @@
 """Serializer untuk endpoint DRF modul Donasi Makanan."""
 from rest_framework import serializers
 from django.utils import timezone
+from django.urls import reverse
 
 from .models import Donasi
 from .permissions import is_donor
@@ -47,7 +48,7 @@ class DonasiSerializer(serializers.ModelSerializer):
     def get_foto_url(self, obj):
         if not obj.foto:
             return None
-        return obj.foto.url
+        return reverse('donasi:foto', args=[obj.pk])
 
     def get_can_edit(self, obj):
         request = self.context.get("request")

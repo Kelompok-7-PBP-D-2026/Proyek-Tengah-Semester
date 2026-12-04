@@ -307,8 +307,13 @@ class DonasiTests(TestCase):
         with TemporaryDirectory() as media_dir, override_settings(MEDIA_ROOT=media_dir):
             response = self.api_client.post(reverse('donasi:api-donasi-list'), {**self.drf_payload(), 'foto': self.image_upload('PNG')}, format='multipart')
             self.assertEqual(response.status_code, 201)
-            self.assertTrue(response.data['foto_url'])
+            self.assertEqual(response.data['foto_url'], reverse('donasi:foto', args=[response.data['id']]))
             self.assertTrue(Donasi.objects.get(pk=response.data['id']).foto.storage.exists(Donasi.objects.get(pk=response.data['id']).foto.name))
+            photo_response = Client().get(response.data['foto_url'])
+            self.assertEqual(photo_response.status_code, 200)
+            self.assertEqual(photo_response['Content-Type'], 'image/png')
+            self.assertTrue(b''.join(photo_response.streaming_content).startswith(b'\x89PNG'))
+            photo_response.close()
 
     def test_drf_only_owner_can_update_or_delete_donation(self):
         detail_url = reverse("donasi:api-donasi-detail", args=[self.item.pk])

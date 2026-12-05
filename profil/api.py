@@ -18,6 +18,8 @@ class ProfilDonorViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class ProfilPenerimaViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = ProfilPenerima.objects.select_related("user").all()
     serializer_class = ProfilPenerimaSerializer
     permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return ProfilPenerima.objects.filter(user=self.request.user)

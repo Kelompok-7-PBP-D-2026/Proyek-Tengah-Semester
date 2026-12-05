@@ -7,7 +7,7 @@ from .models import ProfilDonor, ProfilPenerima
 class ProfilDonorSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProfilDonor
-        fields = "__all__"
+        fields = ("id", "nama_unit", "jenis", "deskripsi", "alamat", "latitude", "longitude", "terverifikasi")
 
 
 class ProfilPenerimaSerializer(serializers.ModelSerializer):

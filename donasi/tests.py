@@ -1,10 +1,14 @@
-from datetime import timedelta
+from datetime import datetime, time, timedelta
+import json
 from io import BytesIO
+from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
@@ -17,6 +21,7 @@ from venue.models import UnitVenue, Venue
 
 from .forms import DonasiForm
 from .models import Donasi
+from .serializers import DonasiSerializer
 
 
 class DonasiTests(TestCase):
@@ -152,6 +157,18 @@ class DonasiTests(TestCase):
         self.assertIn("foto_url", item)
         self.assertFalse(item["can_edit"])
 
+    def test_drf_donor_role_query_does_not_grow_per_donation(self):
+        for index in range(8):
+            self.create_donation(nama=f"Makanan {index}")
+        self.api_client.force_authenticate(user=self.owner)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.api_client.get(reverse("donasi:api-donasi-list"))
+        role_queries = [query for query in queries if 'profil_profildonor' in query['sql'].lower()]
+        self.assertEqual(response.status_code, 200)
+        self.assertGreaterEqual(len(response.data), 9)
+        self.assertTrue(all(item['can_edit'] for item in response.data))
+        self.assertEqual(len(role_queries), 1)
+
     def test_drf_list_allows_local_flutter_web_origin(self):
         response = self.api_client.get(
             reverse("donasi:api-donasi-list"),
@@ -163,6 +180,89 @@ class DonasiTests(TestCase):
             response["Access-Control-Allow-Origin"],
             "http://localhost:62050",
         )
+
+    def test_drf_list_filters_public_donations(self):
+        now = timezone.now()
+        today_item = self.create_donation(
+            nama="Nasi hari ini",
+            jumlah_porsi=5,
+            waktu_tersedia=now - timedelta(minutes=30),
+            waktu_akhir_pengambilan=now + timedelta(hours=2),
+        )
+        wib = ZoneInfo("Asia/Jakarta")
+        tomorrow = timezone.localdate(now, wib) + timedelta(days=1)
+        tomorrow_start = timezone.make_aware(
+            datetime.combine(tomorrow, time(hour=10)), wib
+        )
+        tomorrow_item = self.create_donation(
+            nama="Roti besok",
+            lokasi="Balairung UI",
+            waktu_tersedia=tomorrow_start,
+            waktu_akhir_pengambilan=tomorrow_start + timedelta(hours=2),
+        )
+        out_of_stock = self.create_donation(
+            nama="Donasi habis",
+            jumlah_porsi=0,
+            waktu_tersedia=now - timedelta(minutes=30),
+            waktu_akhir_pengambilan=now + timedelta(hours=2),
+        )
+        expired = self.create_donation(
+            nama="Donasi berakhir",
+            waktu_tersedia=now - timedelta(hours=3),
+            waktu_akhir_pengambilan=now - timedelta(hours=1),
+        )
+        list_url = reverse("donasi:api-donasi-list")
+
+        search_response = self.api_client.get(list_url, {"q": "hari ini"})
+        location_response = self.api_client.get(list_url, {"lokasi": "Balairung UI"})
+        available_response = self.api_client.get(list_url, {"status": "tersedia"})
+        out_of_stock_response = self.api_client.get(list_url, {"status": "habis"})
+        today_response = self.api_client.get(list_url, {"waktu": "hari_ini"})
+        tomorrow_response = self.api_client.get(list_url, {"waktu": "besok"})
+        public_names = [item["nama"] for item in self.api_client.get(list_url).data]
+
+        self.assertEqual([item["id"] for item in search_response.data], [today_item.pk])
+        self.assertEqual([item["id"] for item in location_response.data], [tomorrow_item.pk])
+        self.assertIn(today_item.pk, [item["id"] for item in available_response.data])
+        self.assertNotIn(out_of_stock.pk, [item["id"] for item in available_response.data])
+        self.assertEqual([item["id"] for item in out_of_stock_response.data], [out_of_stock.pk])
+        self.assertIn(today_item.pk, [item["id"] for item in today_response.data])
+        self.assertIn(tomorrow_item.pk, [item["id"] for item in tomorrow_response.data])
+        self.assertNotIn(expired.nama, public_names)
+
+    def test_drf_mine_filter_requires_login_and_only_returns_owner_items(self):
+        expired_owner_item = self.create_donation(
+            nama="Donasi lama pemilik",
+            waktu_tersedia=timezone.now() - timedelta(hours=3),
+            waktu_akhir_pengambilan=timezone.now() - timedelta(hours=1),
+        )
+        other_item = self.create_donation(
+            donor=self.other_donor,
+            nama="Donasi donor lain",
+        )
+        list_url = reverse("donasi:api-donasi-list")
+
+        anonymous_response = self.api_client.get(list_url, {"mine": "1"})
+        self.api_client.force_authenticate(user=self.owner)
+        owner_response = self.api_client.get(list_url, {"mine": "1"})
+        owner_ids = [item["id"] for item in owner_response.data]
+
+        self.assertEqual(anonymous_response.status_code, 401)
+        self.assertEqual(owner_response.status_code, 200)
+        self.assertIn(self.item.pk, owner_ids)
+        self.assertIn(expired_owner_item.pk, owner_ids)
+        self.assertNotIn(other_item.pk, owner_ids)
+
+    def test_drf_expired_detail_and_owner_edit_remain_accessible(self):
+        item = self.create_donation(
+            waktu_tersedia=timezone.now() - timedelta(hours=3),
+            waktu_akhir_pengambilan=timezone.now() - timedelta(hours=1),
+        )
+        detail_url = reverse("donasi:api-donasi-detail", args=[item.pk])
+        self.assertEqual(self.api_client.get(detail_url).status_code, 200)
+        self.api_client.force_authenticate(user=self.owner)
+        response = self.api_client.patch(detail_url, {"catatan": "Diperbarui", "waktu_akhir_pengambilan": (timezone.now() + timedelta(hours=1)).isoformat()}, format="json")
+        self.assertEqual(response.status_code, 200)
 
     def test_drf_donor_can_create_its_own_donation(self):
         self.api_client.force_authenticate(user=self.owner)
@@ -178,6 +278,40 @@ class DonasiTests(TestCase):
         self.assertEqual(donation.donor, self.owner)
         self.assertTrue(response.data["can_edit"])
 
+    def test_drf_session_login_csrf_and_owner_crud(self):
+        """Uji login Django, sesi dan CSRF sungguhan dalam database test terisolasi."""
+        client = Client(enforce_csrf_checks=True)
+        client.get(reverse('login'))
+        csrf = client.cookies['csrftoken'].value
+        login = client.post(reverse('login'), {'username': 'donor', 'password': 'password123'}, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(login.status_code, 302)
+        csrf = client.cookies['csrftoken'].value
+        list_url = reverse('donasi:api-donasi-list')
+        body = json.dumps(self.drf_payload())
+
+        denied = client.post(list_url, data=body, content_type='application/json')
+        self.assertEqual(denied.status_code, 403)
+        created = client.post(list_url, data=body, content_type='application/json', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(created.status_code, 201)
+        item_id = created.json()['id']
+        self.assertEqual(Donasi.objects.get(pk=item_id).donor_id, self.owner.pk)
+        mine = client.get(list_url, {'mine': '1'})
+        self.assertIn(item_id, [item['id'] for item in mine.json()])
+
+        detail_url = reverse('donasi:api-donasi-detail', args=[item_id])
+        other = Client(enforce_csrf_checks=True)
+        other.get(reverse('login'))
+        other.post(reverse('login'), {'username': 'donor_lain', 'password': 'password123'}, HTTP_X_CSRFTOKEN=other.cookies['csrftoken'].value)
+        other_csrf = other.cookies['csrftoken'].value
+        forbidden = other.patch(detail_url, data=json.dumps({'nama': 'Tidak boleh'}), content_type='application/json', HTTP_X_CSRFTOKEN=other_csrf)
+        self.assertEqual(forbidden.status_code, 403)
+        updated = client.patch(detail_url, data=json.dumps({'nama': 'Roti baru'}), content_type='application/json', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()['nama'], 'Roti baru')
+        deleted = client.delete(detail_url, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(deleted.status_code, 204)
+        self.assertFalse(Donasi.objects.filter(pk=item_id).exists())
+
     def test_drf_recipient_cannot_create_donation(self):
         self.api_client.force_authenticate(user=self.recipient)
 
@@ -188,6 +322,47 @@ class DonasiTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+
+    def test_drf_validates_new_portions_and_past_deadlines(self):
+        self.api_client.force_authenticate(user=self.owner)
+        url = reverse('donasi:api-donasi-list')
+        zero = self.api_client.post(url, self.drf_payload(jumlah_porsi=0), format='json')
+        past_end = timezone.now() - timedelta(hours=1)
+        past = self.api_client.post(url, self.drf_payload(waktu_tersedia=(past_end - timedelta(hours=1)).isoformat(), waktu_akhir_pengambilan=past_end.isoformat()), format='json')
+        self.assertEqual(zero.status_code, 400)
+        self.assertIn('jumlah_porsi', zero.data)
+        self.assertEqual(past.status_code, 400)
+        self.assertIn('waktu_akhir_pengambilan', past.data)
+
+    def test_drf_edit_allows_zero_portions(self):
+        self.api_client.force_authenticate(user=self.owner)
+        response = self.api_client.patch(reverse('donasi:api-donasi-detail', args=[self.item.pk]), {'jumlah_porsi': 0}, format='json')
+        self.assertEqual(response.status_code, 200)
+
+    def test_drf_photo_validation_matches_web_rules(self):
+        good = DonasiSerializer(data={**self.drf_payload(), 'foto': self.image_upload('PNG')})
+        gif = DonasiSerializer(data={**self.drf_payload(), 'foto': self.image_upload('GIF')})
+        large_image = self.image_upload('PNG')
+        large = SimpleUploadedFile('large.png', large_image.read() + b'\0' * (5 * 1024 * 1024), content_type='image/png')
+        oversized = DonasiSerializer(data={**self.drf_payload(), 'foto': large})
+        self.assertTrue(good.is_valid(), good.errors)
+        self.assertFalse(gif.is_valid())
+        self.assertIn('foto', gif.errors)
+        self.assertFalse(oversized.is_valid())
+        self.assertIn('foto', oversized.errors)
+
+    def test_drf_donor_can_upload_photo_with_multipart(self):
+        self.api_client.force_authenticate(user=self.owner)
+        with TemporaryDirectory() as media_dir, override_settings(MEDIA_ROOT=media_dir):
+            response = self.api_client.post(reverse('donasi:api-donasi-list'), {**self.drf_payload(), 'foto': self.image_upload('PNG')}, format='multipart')
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response.data['foto_url'], reverse('donasi:foto', args=[response.data['id']]))
+            self.assertTrue(Donasi.objects.get(pk=response.data['id']).foto.storage.exists(Donasi.objects.get(pk=response.data['id']).foto.name))
+            photo_response = Client().get(response.data['foto_url'])
+            self.assertEqual(photo_response.status_code, 200)
+            self.assertEqual(photo_response['Content-Type'], 'image/png')
+            self.assertTrue(b''.join(photo_response.streaming_content).startswith(b'\x89PNG'))
+            photo_response.close()
 
     def test_drf_only_owner_can_update_or_delete_donation(self):
         detail_url = reverse("donasi:api-donasi-detail", args=[self.item.pk])

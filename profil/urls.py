@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import api, views
+from . import api, mobile_api, views
 
 app_name = "profil"
 
@@ -10,6 +10,11 @@ api_router.register("api/profil-donor", api.ProfilDonorViewSet, basename="api-pr
 api_router.register("api/profil-penerima", api.ProfilPenerimaViewSet, basename="api-profil-penerima")
 
 urlpatterns = [
+    path("api/auth/csrf/", mobile_api.csrf, name="mobile_csrf"),
+    path("api/auth/login/", mobile_api.login, name="mobile_login"),
+    path("api/auth/register/", mobile_api.register, name="mobile_register"),
+    path("api/auth/logout/", mobile_api.logout, name="mobile_logout"),
+    path("api/auth/me/", mobile_api.me, name="mobile_me"),
     path("", views.home, name="home"),
     path("daftar/", views.daftar, name="daftar"),
     path("profil/", views.profil_saya, name="profil_saya"),

@@ -16,6 +16,10 @@ class DonasiSerializer(serializers.ModelSerializer):
     status_tampilan = serializers.CharField(read_only=True)
     foto_url = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
+    porsi_diklaim = serializers.SerializerMethodField()
+    total_porsi = serializers.SerializerMethodField()
+    nama_donor = serializers.SerializerMethodField()
+    jenis_donor = serializers.SerializerMethodField()
 
     class Meta:
         model = Donasi
@@ -24,6 +28,10 @@ class DonasiSerializer(serializers.ModelSerializer):
             "donor",
             "nama",
             "jumlah_porsi",
+            "porsi_diklaim",
+            "total_porsi",
+            "nama_donor",
+            "jenis_donor",
             "lokasi",
             "waktu_tersedia",
             "waktu_akhir_pengambilan",
@@ -45,6 +53,28 @@ class DonasiSerializer(serializers.ModelSerializer):
             "dibuat_pada",
             "diperbarui_pada",
         ]
+
+    def get_porsi_diklaim(self, obj):
+        # Viewset menghitung dengan satu query agar daftar tidak N+1.
+        if hasattr(obj, "porsi_diklaim"):
+            return obj.porsi_diklaim
+        from django.db.models import Sum
+        from klaim.models import Claim, ClaimStatus
+        return Claim.objects.filter(
+            donation_id=obj.pk, status__in=[ClaimStatus.PENDING, ClaimStatus.PICKED_UP]
+        ).aggregate(total=Sum("portions"))["total"] or 0
+
+    def get_total_porsi(self, obj):
+        # Total saat ini = stok tersisa + porsi yang masih/selesai diklaim.
+        return obj.jumlah_porsi + self.get_porsi_diklaim(obj)
+
+    def get_nama_donor(self, obj):
+        profile = getattr(obj.donor, "profil_donor", None)
+        return profile.nama_unit if profile else None
+
+    def get_jenis_donor(self, obj):
+        profile = getattr(obj.donor, "profil_donor", None)
+        return profile.get_jenis_display() if profile else None
 
     def get_foto_url(self, obj):
         if not obj.foto:

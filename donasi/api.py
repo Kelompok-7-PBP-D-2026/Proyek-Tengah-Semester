@@ -8,11 +8,14 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
+from django.db.models import IntegerField, OuterRef, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
 from rest_framework import status, viewsets
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 
 from klaim.services import expire_overdue_claims
+from klaim.models import Claim, ClaimStatus
 
 from .models import Donasi
 from .permissions import IsDonorOwnerOrReadOnly
@@ -41,7 +44,23 @@ class DonasiViewSet(viewsets.ModelViewSet):
 
         request = self.request
         now = timezone.now()
-        queryset = Donasi.objects.select_related("donor").order_by("-dibuat_pada", "-pk")
+        # Klaim aktif sudah mengurangi stok; klaim yang diambil tetap dihitung.
+        # Klaim dibatalkan/kedaluwarsa tidak dihitung karena stok dikembalikan.
+        claimed = (
+            Claim.objects.filter(
+                donation_id=OuterRef("pk"),
+                status__in=[ClaimStatus.PENDING, ClaimStatus.PICKED_UP],
+            )
+            .order_by()
+            .values("donation_id")
+            .annotate(total=Sum("portions"))
+            .values("total")
+        )
+        queryset = (
+            Donasi.objects.select_related("donor", "donor__profil_donor")
+            .annotate(porsi_diklaim=Coalesce(Subquery(claimed, output_field=IntegerField()), Value(0)))
+            .order_by("-dibuat_pada", "-pk")
+        )
         # Filter daftar tidak boleh menyembunyikan detail atau menghalangi
         # pemilik mengelola donasi yang sudah lewat.
         if self.action != "list":

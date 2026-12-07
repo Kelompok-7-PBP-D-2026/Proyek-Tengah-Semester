@@ -169,16 +169,17 @@ class DonasiTests(TestCase):
         self.assertTrue(all(item['can_edit'] for item in response.data))
         self.assertEqual(len(role_queries), 1)
 
+    @override_settings(CORS_ALLOWED_ORIGINS=["http://localhost:8080"])
     def test_drf_list_allows_local_flutter_web_origin(self):
         response = self.api_client.get(
             reverse("donasi:api-donasi-list"),
-            HTTP_ORIGIN="http://localhost:62050",
+            HTTP_ORIGIN="http://localhost:8080",
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response["Access-Control-Allow-Origin"],
-            "http://localhost:62050",
+            "http://localhost:8080",
         )
 
     def test_drf_list_filters_public_donations(self):

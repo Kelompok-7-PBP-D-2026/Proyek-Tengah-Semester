@@ -166,3 +166,11 @@ Kredensialnya milik akun pemilik proyek PWS, jadi yang bisa mengisi secret ini a
 Workflow memakai Python 3.13, sama dengan versi di PWS. Setelah workflow aktif, sebaiknya aktifkan juga aturan di **Settings → Branches → Branch protection rule** untuk `main`: wajib lulus status check `Test` sebelum pull request boleh di-merge.
 
 Deploy tidak pernah jalan dari branch fitur, jadi pekerjaan di branch aman: kode baru sampai ke PWS setelah pull request-nya di-merge ke `main`.
+
+### Sesi Flutter Web lokal
+
+Jalankan Flutter dengan `flutter run -d chrome --web-port 8080`. Secara default tidak ada origin Flutter yang dipercaya. Untuk development lokal saja, set environment variable `FLUTTER_WEB_ORIGINS=http://localhost:8080,http://127.0.0.1:8080` sebelum menjalankan backend. Daftar ini dipakai untuk CORS ber-kredensial dan CSRF; origin yang dipercaya dapat membuat request sebagai pengguna, jadi jangan set localhost pada production kecuali benar-benar diperlukan.
+
+Untuk PWS, set `PRODUCTION=True` dan gunakan HTTPS; pengaturan ini juga mengaktifkan PostgreSQL, jadi isi variabel database PWS yang diperlukan. Tambahkan origin frontend HTTPS yang tepat ke `FLUTTER_WEB_ORIGINS` di Environs hanya jika frontend beda origin perlu akses. Cookie sesi dan CSRF menjadi `Secure; SameSite=None`; lokal HTTP tetap memakai `SameSite=Lax`. Klien harus mengaktifkan credentials, mengambil token dari `/api/auth/csrf/`, mengirim cookie dan header `X-CSRFToken` pada request mutasi, lalu mengambil token baru setelah login atau registrasi. HTTP lokal dengan `SameSite=Lax` tidak mendukung cookie sesi lintas situs (misalnya localhost ke backend PWS); untuk itu gunakan frontend dan backend HTTPS dengan konfigurasi production. Browser yang memblokir third-party cookies tetap bisa menggagalkan sesi lintas situs.
+
+API Klaim juga memerlukan CSRF untuk mutasi dengan sesi; klien mobile lama yang sebelumnya tidak mengirim token harus diperbarui.

@@ -40,7 +40,16 @@ DEBUG = os.getenv("DEBUG", "True").lower() == "true"
 
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", PWS_HOST]
 
-CSRF_TRUSTED_ORIGINS = [f"https://{PWS_HOST}"]
+# Flutter web must use a fixed port; never trust arbitrary localhost ports.
+FLUTTER_WEB_ORIGINS = [origin.strip() for origin in os.getenv('FLUTTER_WEB_ORIGINS', '').split(',') if origin.strip()]
+CSRF_TRUSTED_ORIGINS = [f"https://{PWS_HOST}", *FLUTTER_WEB_ORIGINS]
+
+# Cross-site HTTPS sessions require SameSite=None and Secure together.
+# Keep HTTP development functional; don't use these local defaults on PWS.
+SESSION_COOKIE_SECURE = PRODUCTION
+CSRF_COOKIE_SECURE = PRODUCTION
+SESSION_COOKIE_SAMESITE = 'None' if PRODUCTION else 'Lax'
+CSRF_COOKIE_SAMESITE = 'None' if PRODUCTION else 'Lax'
 
 
 # Application definition
@@ -69,11 +78,9 @@ REST_FRAMEWORK = {
     ],
 }
 
-# Flutter Web berjalan dari origin localhost saat development. Batasi CORS ke
-# origin lokal tersebut; jangan membuka API deployment untuk seluruh internet.
-CORS_ALLOWED_ORIGIN_REGEXES = [
-    r"^http://(localhost|127\.0\.0\.1):\d+$",
-]
+# Credentialed CORS is limited to the same explicit Flutter origins as CSRF.
+CORS_ALLOWED_ORIGINS = FLUTTER_WEB_ORIGINS
+CORS_ALLOW_CREDENTIALS = True
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',

@@ -47,15 +47,9 @@ def _status_filter(queryset, request):
     value = request.query_params.get("status", "")
     return queryset.filter(status=value) if value in ClaimStatus.values else queryset
 
-class CsrfExemptSessionAuthentication(SessionAuthentication):
-    """Sesi yang sama dengan web, tanpa cek CSRF (klien mobile bukan browser)."""
-
-    def enforce_csrf(self, request):
-        return
-
 
 class ClaimViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    authentication_classes = [CsrfExemptSessionAuthentication]
+    authentication_classes = [SessionAuthentication]
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = ClaimPagination
     lookup_value_regex = "[0-9]+"
@@ -143,7 +137,7 @@ class ClaimViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
 class IncomingClaimViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     """Claims on the donor's own donations: list, summary stats, and code verification."""
 
-    authentication_classes = [CsrfExemptSessionAuthentication]
+    authentication_classes = [SessionAuthentication]
     permission_classes = [permissions.IsAuthenticated, IsDonor]
     pagination_class = ClaimPagination
     serializer_class = IncomingClaimSerializer

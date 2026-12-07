@@ -1,3 +1,4 @@
+from django.test import Client
 import re
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -1300,3 +1301,34 @@ class ClaimCheckViewTests(ClaimTestCase):
     def test_post_is_not_allowed(self):
         self.client.force_login(self.recipient)
         self.assertEqual(self.client.post(self.url()).status_code, 405)
+
+class ClaimCsrfIntegrationTests(ClaimTestCase):
+    @override_settings(CSRF_TRUSTED_ORIGINS=['http://localhost:8080'])
+    def test_recipient_cancel_requires_valid_csrf(self):
+        claim = self.make_claim()
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.recipient)
+        url = reverse('klaim:api-claim-cancel', args=[claim.pk])
+        origin = 'http://localhost:8080'
+        self.assertEqual(client.post(url, HTTP_ORIGIN=origin).status_code, 403)
+        token = client.get('/api/auth/csrf/', HTTP_ORIGIN=origin).json()['csrfToken']
+        self.assertEqual(client.post(url, HTTP_ORIGIN='http://localhost:8081', HTTP_X_CSRFTOKEN=token).status_code, 403)
+        response = client.post(url, HTTP_ORIGIN=origin, HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['status'], 'cancelled')
+
+    @override_settings(CSRF_TRUSTED_ORIGINS=['http://localhost:8080'])
+    def test_donor_verify_requires_valid_csrf(self):
+        claim = self.make_claim()
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.donor)
+        url = reverse('klaim:api-incoming-verify', args=[claim.pk])
+        origin = 'http://localhost:8080'
+        payload = {'pickup_code': claim.pickup_code}
+        self.assertEqual(client.post(url, payload, HTTP_ORIGIN=origin).status_code, 403)
+        token = client.get('/api/auth/csrf/', HTTP_ORIGIN=origin).json()['csrfToken']
+        self.assertEqual(client.post(url, payload, HTTP_ORIGIN='http://localhost:8081', HTTP_X_CSRFTOKEN=token).status_code, 403)
+        response = client.post(url, payload, HTTP_ORIGIN=origin, HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(response.status_code, 200, response.content)
+        claim.refresh_from_db()
+        self.assertEqual(claim.status, ClaimStatus.PICKED_UP)

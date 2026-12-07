@@ -157,6 +157,67 @@ class DonasiTests(TestCase):
         self.assertIn("foto_url", item)
         self.assertFalse(item["can_edit"])
 
+    def test_drf_detail_exposes_real_donor_and_portion_counts(self):
+        self.create_claim(ClaimStatus.PENDING, 2)
+        self.create_claim(ClaimStatus.PICKED_UP, 3)
+        self.create_claim(ClaimStatus.CANCELLED, 3)
+        self.create_claim(ClaimStatus.EXPIRED, 1)
+        self.item.jumlah_porsi = 15
+        self.item.save(update_fields=["jumlah_porsi"])
+
+        response = self.api_client.get(reverse("donasi:api-donasi-detail", args=[self.item.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["jumlah_porsi"], 15)
+        self.assertEqual(response.data["porsi_diklaim"], 5)
+        self.assertEqual(response.data["total_porsi"], 20)
+        self.assertEqual(response.data["nama_donor"], "Donor Uji")
+        self.assertEqual(response.data["jenis_donor"], "Panitia Acara")
+
+    def test_drf_detail_expired_claim_returns_stock(self):
+        claim = self.create_claim(ClaimStatus.PENDING, 2)
+        claim.expires_at = timezone.now() - timedelta(minutes=1)
+        claim.save(update_fields=["expires_at"])
+        self.item.jumlah_porsi = 18
+        self.item.save(update_fields=["jumlah_porsi"])
+
+        response = self.api_client.get(reverse("donasi:api-donasi-detail", args=[self.item.pk]))
+
+        self.assertEqual(response.data["jumlah_porsi"], 20)
+        self.assertEqual(response.data["porsi_diklaim"], 0)
+        self.assertEqual(response.data["total_porsi"], 20)
+
+    def test_drf_portion_counts_follow_claim_cancel_and_pickup(self):
+        from django.db import transaction
+        from klaim import services
+
+        def detail():
+            return self.api_client.get(reverse("donasi:api-donasi-detail", args=[self.item.pk])).data
+
+        claim = services.create_claim(
+            user=self.recipient, donation_id=self.item.pk, portions=2,
+            pickup_time=self.start + timedelta(hours=1),
+        )
+        self.assertEqual((detail()["jumlah_porsi"], detail()["porsi_diklaim"], detail()["total_porsi"]), (18, 2, 20))
+        with transaction.atomic():
+            services.cancel_claim(Claim.objects.select_for_update().get(pk=claim.pk))
+        self.assertEqual((detail()["jumlah_porsi"], detail()["porsi_diklaim"], detail()["total_porsi"]), (20, 0, 20))
+
+        claim = services.create_claim(
+            user=self.recipient, donation_id=self.item.pk, portions=3,
+            pickup_time=self.start + timedelta(hours=1),
+        )
+        with transaction.atomic():
+            services.verify_pickup(Claim.objects.select_for_update().get(pk=claim.pk), claim.pickup_code)
+        data = detail()
+        self.assertEqual((data["jumlah_porsi"], data["porsi_diklaim"], data["total_porsi"]), (17, 3, 20))
+
+    def test_drf_detail_handles_donor_without_profile(self):
+        self.owner.profil_donor.delete()
+        response = self.api_client.get(reverse("donasi:api-donasi-detail", args=[self.item.pk]))
+        self.assertIsNone(response.data["nama_donor"])
+        self.assertIsNone(response.data["jenis_donor"])
+
     def test_drf_donor_role_query_does_not_grow_per_donation(self):
         for index in range(8):
             self.create_donation(nama=f"Makanan {index}")
@@ -167,7 +228,8 @@ class DonasiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertGreaterEqual(len(response.data), 9)
         self.assertTrue(all(item['can_edit'] for item in response.data))
-        self.assertEqual(len(role_queries), 1)
+        # Satu query pemeriksaan role dan satu query daftar yang JOIN profil.
+        self.assertEqual(len(role_queries), 2)
 
     @override_settings(CORS_ALLOWED_ORIGINS=["http://localhost:8080"])
     def test_drf_list_allows_local_flutter_web_origin(self):

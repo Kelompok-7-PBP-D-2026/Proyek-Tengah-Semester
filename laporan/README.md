@@ -79,6 +79,8 @@ laporan/
 ├── models.py             # Data laporan dan validasi model
 ├── forms.py              # Form laporan, login admin, dan filter
 ├── views.py              # Alur halaman dan respons JSON
+├── api.py                # Endpoint DRF khusus admin untuk aplikasi mobile
+├── serializers.py        # Bentuk JSON laporan untuk API
 ├── urls.py               # Rute modul laporan
 ├── permissions.py        # Pembatasan akses admin
 ├── klaim_adapter.py      # Membaca dan menghitung data Claim
@@ -86,6 +88,7 @@ laporan/
 ├── exports.py            # Pembuatan CSV dan PDF
 ├── tests.py              # Pengujian fitur laporan
 ├── test_integrasi.py     # Pengujian integrasi dengan modul lain
+├── test_api.py           # Pengujian endpoint DRF
 ├── migrations/
 ├── templatetags/
 │   └── laporan_format.py
@@ -116,12 +119,42 @@ Semua rute berada di bawah `/laporan/` dengan namespace `laporan`.
 
 Parameter daftar: `q` untuk judul, `status` untuk status laporan, dan `page` untuk nomor halaman.
 
+## API untuk aplikasi mobile
+
+Endpoint DRF di bawah `/laporan/api/laporan/` dipakai aplikasi Flutter (repositori `Proyek-Akhir-Semester`). Autentikasi memakai sesi login yang sama dengan modul lain. Metode POST, PUT, PATCH, dan DELETE wajib menyertakan header `X-CSRFToken`. Semua endpoint hanya untuk **akun admin aktif**, kecuali `akses/`.
+
+| URL | Metode | Fungsi |
+| --- | --- | --- |
+| `/laporan/api/laporan/` | GET | Daftar berhalaman (`q`, `status`, `page`, `page_size`) |
+| `/laporan/api/laporan/` | POST | Buat laporan dan langsung dihitung |
+| `/laporan/api/laporan/<id>/` | GET | Detail laporan beserta `rincian_donor` |
+| `/laporan/api/laporan/<id>/` | PUT, PATCH | Ubah laporan. Field yang tidak dikirim tetap memakai nilai sekarang. Mengganti periode menghitung ulang hasil |
+| `/laporan/api/laporan/<id>/` | DELETE | Hapus laporan |
+| `/laporan/api/laporan/<id>/hitung-ulang/` | POST | Ambil data klaim terbaru |
+| `/laporan/api/laporan/pratinjau/` | GET | Angka perhitungan tanpa menyimpan (`periode_mulai`, `periode_selesai`) |
+| `/laporan/api/laporan/akses/` | GET | `{"admin": true}` atau `{"admin": false}`, dapat dipanggil pengguna login mana pun |
+
+Isi permintaan buat dan ubah: `judul` (opsional, otomatis jika kosong), `periode_mulai` dan `periode_selesai` (format `YYYY-MM-DD`), serta `catatan` (opsional). Field lain diabaikan, sehingga hasil perhitungan dan pembuat laporan tidak dapat diatur dari klien.
+
+Kode respons:
+
+| Kode | Arti |
+| --- | --- |
+| 200, 201, 204 | Berhasil (204 untuk hapus) |
+| 400 | Data tidak valid, berbentuk `{"errors": {"nama_field": [...]}}` |
+| 403 | Belum login atau bukan admin |
+| 404 | Laporan tidak ditemukan |
+| 503 | Perhitungan gagal. Perubahan tidak disimpan dan hasil lama tetap utuh |
+
+Aturan validasi, judul otomatis, dan perhitungan sama dengan halaman web karena memakai `LaporanForm` dan `hitung_laporan` yang sama.
+
 ## Integrasi dengan modul lain
 
 - **Klaim:** menyediakan status pengambilan, waktu pengambilan aktual, jumlah porsi, donor, dan penerima.
 - **Profil:** menyediakan nama unit dan jenis donor untuk rincian laporan.
 - **Donasi:** terhubung melalui Claim. Modul laporan tidak mengubah stok donasi.
 - **Aplikasi utama:** menyediakan konfigurasi, database, autentikasi, dan tautan menuju laporan.
+- **Aplikasi mobile (Flutter):** memakai endpoint pada bagian API untuk aplikasi mobile.
 
 Provider perhitungan diatur melalui `LAPORAN_AGGREGATOR` pada settings utama, dengan nilai default `laporan.klaim_adapter.agregasi`.
 
@@ -155,6 +188,8 @@ python manage.py makemigrations --check --dry-run
 ```
 
 Tes mencakup CRUD, hak akses, CSRF, validasi periode, perhitungan Claim, pratinjau, snapshot, rincian donor, dan ekspor.
+
+Tes API (`test_api.py`) mencakup hak akses admin, CSRF, buat, ubah, hapus, hitung ulang, pratinjau, dan kegagalan sumber data. Satu tes memakai data Claim sungguhan.
 
 Pengujian integrasi juga mencakup alur donasi → klaim → konfirmasi kode ambil → laporan → ekspor. Tes menggunakan database sementara.
 

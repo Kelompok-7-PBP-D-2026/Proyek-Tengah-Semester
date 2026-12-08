@@ -20,6 +20,7 @@ class DonasiSerializer(serializers.ModelSerializer):
     total_porsi = serializers.SerializerMethodField()
     nama_donor = serializers.SerializerMethodField()
     jenis_donor = serializers.SerializerMethodField()
+    jumlah_klaim_aktif = serializers.SerializerMethodField()
 
     class Meta:
         model = Donasi
@@ -29,6 +30,7 @@ class DonasiSerializer(serializers.ModelSerializer):
             "nama",
             "jumlah_porsi",
             "porsi_diklaim",
+            "jumlah_klaim_aktif",
             "total_porsi",
             "nama_donor",
             "jenis_donor",
@@ -54,6 +56,12 @@ class DonasiSerializer(serializers.ModelSerializer):
             "diperbarui_pada",
         ]
 
+    def get_jumlah_klaim_aktif(self, obj):
+        if hasattr(obj, "jumlah_klaim_aktif"):
+            return obj.jumlah_klaim_aktif
+        from klaim.models import Claim, ClaimStatus
+        return Claim.objects.filter(donation_id=obj.pk, status=ClaimStatus.PENDING).count()
+
     def get_porsi_diklaim(self, obj):
         # Viewset menghitung dengan satu query agar daftar tidak N+1.
         if hasattr(obj, "porsi_diklaim"):
@@ -68,6 +76,7 @@ class DonasiSerializer(serializers.ModelSerializer):
         # Total saat ini = stok tersisa + porsi yang masih/selesai diklaim.
         return obj.jumlah_porsi + self.get_porsi_diklaim(obj)
 
+    # Nama dan jenis berasal dari profil donor; akun tanpa profil menghasilkan null.
     def get_nama_donor(self, obj):
         profile = getattr(obj.donor, "profil_donor", None)
         return profile.nama_unit if profile else None
@@ -112,6 +121,7 @@ class DonasiSerializer(serializers.ModelSerializer):
         value.name = 'foto.jpg' if value.image.format == 'JPEG' else 'foto.png'
         return value
 
+    # PATCH boleh hanya mengirim sebagian field: sisanya diambil dari instance.
     def validate(self, attrs):
         instance = self.instance
         start = attrs.get("waktu_tersedia", getattr(instance, "waktu_tersedia", None))

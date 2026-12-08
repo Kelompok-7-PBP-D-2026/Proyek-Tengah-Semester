@@ -20,11 +20,13 @@ def is_recipient(user):
 class IsDonorOwnerOrReadOnly(BasePermission):
     """Izinkan baca publik; tulis hanya untuk donor pemilik Donasi."""
 
+    # Hak di level endpoint: baca publik, tulis khusus akun donor aktif.
     def has_permission(self, request, view):
         if request.method in SAFE_METHODS:
             return True
         return is_donor(request.user)
 
+    # Hak per objek: donor hanya boleh mengubah atau menghapus donasinya sendiri.
     def has_object_permission(self, request, view, obj):
         if request.method in SAFE_METHODS:
             return True

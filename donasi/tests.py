@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
-from django.db import connection
+from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.templatetags.static import static
 from django.urls import reverse
@@ -156,6 +156,57 @@ class DonasiTests(TestCase):
         self.assertEqual(item["status_tampilan"], "Tersedia")
         self.assertIn("foto_url", item)
         self.assertFalse(item["can_edit"])
+
+    def test_drf_delete_removes_all_related_claims_only(self):
+        for claim_status in ClaimStatus.values:
+            self.create_claim(claim_status, 1)
+        other = self.create_donation(nama="Donasi lain")
+        preserved = self.create_claim(ClaimStatus.CANCELLED, 1)
+        preserved.donation_id = other.pk
+        preserved.save(update_fields=["donation_id"])
+        detail_url = reverse("donasi:api-donasi-detail", args=[self.item.pk])
+        self.api_client.force_authenticate(user=self.owner)
+        self.assertEqual(self.api_client.get(detail_url).data["jumlah_klaim_aktif"], 1)
+        self.assertEqual(self.api_client.delete(detail_url).status_code, 204)
+        self.assertFalse(Claim.objects.filter(donation_id=self.item.pk).exists())
+        self.assertTrue(Claim.objects.filter(pk=preserved.pk).exists())
+
+    def test_web_delete_also_removes_related_claims(self):
+        self.create_claim(ClaimStatus.PENDING, 1)
+        item_id = self.item.pk
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse("donasi:hapus", args=[item_id]))
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Claim.objects.filter(donation_id=item_id).exists())
+
+    def test_queryset_delete_also_removes_related_claims(self):
+        self.create_claim(ClaimStatus.PICKED_UP, 1)
+        item_id = self.item.pk
+        Donasi.objects.filter(pk=item_id).delete()
+        self.assertFalse(Claim.objects.filter(donation_id=item_id).exists())
+
+    def test_failed_donation_delete_rolls_back_claim_deletion(self):
+        from django.db.models.signals import post_delete
+        claim = self.create_claim(ClaimStatus.PENDING, 1)
+        item_id = self.item.pk
+        def fail_after_delete(**kwargs):
+            raise RuntimeError("Uji rollback")
+        post_delete.connect(fail_after_delete, sender=Donasi, weak=False)
+        try:
+            with self.assertRaises(RuntimeError):
+                with transaction.atomic():
+                    self.item.delete()
+        finally:
+            post_delete.disconnect(fail_after_delete, sender=Donasi)
+        self.assertTrue(Donasi.objects.filter(pk=item_id).exists())
+        self.assertTrue(Claim.objects.filter(pk=claim.pk).exists())
+
+    def test_other_donor_cannot_delete_donation_or_its_claims(self):
+        claim = self.create_claim(ClaimStatus.PENDING, 1)
+        self.api_client.force_authenticate(user=self.other_donor)
+        response = self.api_client.delete(reverse("donasi:api-donasi-detail", args=[self.item.pk]))
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Claim.objects.filter(pk=claim.pk).exists())
 
     def test_drf_detail_exposes_real_donor_and_portion_counts(self):
         self.create_claim(ClaimStatus.PENDING, 2)

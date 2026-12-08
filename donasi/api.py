@@ -8,7 +8,7 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
-from django.db.models import IntegerField, OuterRef, Subquery, Sum, Value
+from django.db.models import Count, IntegerField, OuterRef, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from rest_framework import status, viewsets
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
@@ -25,6 +25,7 @@ WIB = ZoneInfo("Asia/Jakarta")
 
 
 class DonasiViewSet(viewsets.ModelViewSet):
+    # ViewSet menyediakan operasi CRUD; permission tetap diperiksa di server.
     serializer_class = DonasiSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsDonorOwnerOrReadOnly]
 
@@ -46,6 +47,7 @@ class DonasiViewSet(viewsets.ModelViewSet):
         now = timezone.now()
         # Klaim aktif sudah mengurangi stok; klaim yang diambil tetap dihitung.
         # Klaim dibatalkan/kedaluwarsa tidak dihitung karena stok dikembalikan.
+        # Subquery menghitung klaim per donasi dalam query daftar/detail, bukan per kartu.
         claimed = (
             Claim.objects.filter(
                 donation_id=OuterRef("pk"),
@@ -56,9 +58,16 @@ class DonasiViewSet(viewsets.ModelViewSet):
             .annotate(total=Sum("portions"))
             .values("total")
         )
+        active_claims = (
+            Claim.objects.filter(donation_id=OuterRef("pk"), status=ClaimStatus.PENDING)
+            .order_by().values("donation_id").annotate(total=Count("pk")).values("total")
+        )
         queryset = (
             Donasi.objects.select_related("donor", "donor__profil_donor")
             .annotate(porsi_diklaim=Coalesce(Subquery(claimed, output_field=IntegerField()), Value(0)))
+            .annotate(jumlah_klaim_aktif=Coalesce(
+                Subquery(active_claims, output_field=IntegerField()), Value(0)
+            ))
             .order_by("-dibuat_pada", "-pk")
         )
         # Filter daftar tidak boleh menyembunyikan detail atau menghalangi
@@ -98,6 +107,7 @@ class DonasiViewSet(viewsets.ModelViewSet):
 
         return queryset
 
+    # Pemilik diambil dari sesi login, bukan dipercaya dari input klien.
     def perform_create(self, serializer):
         serializer.save(donor=self.request.user)
 

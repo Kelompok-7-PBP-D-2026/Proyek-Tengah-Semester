@@ -7,6 +7,24 @@ from .models import ProfilDonor, ProfilPenerima
 
 
 class MobileAuthTest(TestCase):
+    def test_me_returns_admin_for_staff_and_superuser(self):
+        for username, flags in [('staff', {'is_staff': True}), ('super', {'is_superuser': True})]:
+            with self.subTest(username=username):
+                user = User.objects.create_user(username, **flags)
+                self.client.force_login(user)
+                response = self.client.get('/api/auth/me/')
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {'username': username, 'role': 'admin', 'profile': None})
+                self.assertEqual(self.client.get('/laporan/api/laporan/akses/').json(), {'admin': True})
+
+    def test_admin_role_takes_precedence_over_donor_profile(self):
+        user = User.objects.create_user('staff-donor', is_staff=True)
+        donor = ProfilDonor.objects.create(user=user, nama_unit='Unit', jenis='kantin', kontak='mail')
+        self.client.force_login(user)
+        data = self.client.get('/api/auth/me/').json()
+        self.assertEqual(data['role'], 'admin')
+        self.assertEqual(data['profile']['id'], donor.pk)
+
     def test_registration_rolls_back_user_if_profile_creation_fails(self):
         data = {'role': 'donor', 'username': 'unit', 'password1': 'longsecret123!', 'password2': 'longsecret123!', 'nama_unit': 'Unit', 'jenis': 'kantin', 'kontak': 'mail'}
         with patch('profil.mobile_api.ProfilDonor.objects.create', side_effect=RuntimeError('failure')):
@@ -43,7 +61,8 @@ class MobileAuthTest(TestCase):
         response = client.post('/api/auth/login/', payload, content_type='application/json', HTTP_X_CSRFTOKEN=token)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['role'], 'donor')
-        self.assertEqual(client.get('/api/auth/me/').json()['username'], 'alice')
+        me = client.get('/api/auth/me/').json()
+        self.assertEqual((me['username'], me['role'], me['profile']['nama_unit']), ('alice', 'donor', 'Unit'))
         self.assertEqual(client.post('/api/auth/logout/').status_code, 403)
         token = client.get('/api/auth/csrf/').json()['csrfToken']
         self.assertEqual(client.post('/api/auth/logout/', HTTP_X_CSRFTOKEN=token).status_code, 200)
@@ -58,6 +77,8 @@ class MobileAuthTest(TestCase):
         response = client.post('/api/auth/register/', body, content_type='application/json', HTTP_X_CSRFTOKEN=token)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()['role'], 'penerima')
+        me = client.get('/api/auth/me/').json()
+        self.assertEqual((me['role'], me['profile']['nama_lengkap']), ('penerima', 'Nama'))
         token = client.get('/api/auth/csrf/').json()['csrfToken']
         patch = lambda obj: client.patch('/api/auth/me/', json.dumps(obj), content_type='application/json', HTTP_X_CSRFTOKEN=token)
         self.assertEqual(patch({'nim': '0000000000', 'terverifikasi': True, 'user': 999}).status_code, 400)

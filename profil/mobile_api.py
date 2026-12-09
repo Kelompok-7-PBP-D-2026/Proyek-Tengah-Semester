@@ -6,6 +6,8 @@ from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.db import transaction
 
+from laporan.permissions import is_admin
+
 from .forms import DaftarDonorForm, DaftarPenerimaForm, ProfilDonorForm, ProfilPenerimaForm
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
@@ -13,17 +15,18 @@ from .models import ProfilDonor, ProfilPenerima
 
 
 def profile_data(user):
+    admin_role = 'admin' if is_admin(user) else None
     donor = ProfilDonor.objects.filter(user=user).first()
     penerima = ProfilPenerima.objects.filter(user=user).first()
     if donor:
-        return {'username': user.username, 'role': 'donor', 'profile': {
+        return {'username': user.username, 'role': admin_role or 'donor', 'profile': {
             name: getattr(donor, name) for name in ('id', 'nama_unit', 'jenis', 'kontak', 'deskripsi', 'alamat', 'latitude', 'longitude', 'terverifikasi')
         }}
     if penerima:
-        return {'username': user.username, 'role': 'penerima', 'profile': {
+        return {'username': user.username, 'role': admin_role or 'penerima', 'profile': {
             name: getattr(penerima, name) for name in ('id', 'nama_lengkap', 'nim', 'fakultas', 'kontak', 'terverifikasi')
         }}
-    return {'username': user.username, 'role': None, 'profile': None}
+    return {'username': user.username, 'role': admin_role, 'profile': None}
 
 
 def json_body(request):

@@ -60,49 +60,13 @@ def donor_access_error(request):
     return None
 
 
-# Ubah fungsi layout_context yang sudah ada agar mendeteksi kepemilikan venue
-def layout_context(request, venue=None):
+def layout_context(request):
     """Mengirim role pengguna yang dibutuhkan oleh kondisi pada template."""
     donor = is_donor(request.user)
-    
-    # Cek apakah user adalah pemilik venue (sesuaikan field 'created_by' jika berbeda di model Venue)
-    is_venue_owner = False
-    if venue and request.user.is_authenticated:
-        is_venue_owner = (venue.created_by == request.user) 
-
     return {
         "is_donor": donor,
         "is_recipient": is_recipient(request.user),
-        "is_staff": request.user.is_staff if request.user.is_authenticated else False,
-        # DIUBAH KEY-NYA: Dari 'can_manage_venue' menjadi 'can_manage' agar sinkron dengan detail.html
-        "can_manage": is_venue_owner or (request.user.is_authenticated and request.user.is_staff),
     }
-
-
-def venue_access_error(request, venue):
-    """Mengembalikan respons error 403 jika pengguna bukan pembuat venue atau staff."""
-    if not request.user.is_authenticated:
-        if wants_json(request):
-            return JsonResponse({"message": "Silakan masuk terlebih dahulu."}, status=401)
-        return redirect_to_login(request.get_full_path())
-
-    # Sesuaikan 'created_by' dengan field di model Venue Anda
-    if venue.created_by != request.user and not request.user.is_staff:
-        if wants_json(request):
-            return JsonResponse(
-                {"message": "Anda tidak memiliki izin untuk mengubah venue ini."},
-                status=403,
-            )
-        return render(
-            request,
-            "donasi/forbidden.html", # Bisa diarahkan ke template error 403 Anda
-            layout_context(request, venue),
-            status=403,
-        )
-    return None
-
-
-
 
 
 # ===== Helper query dan JSON =====
@@ -383,41 +347,3 @@ def foto(request, pk):
     # Mencegah browser menebak tipe file unggahan sebagai konten lain.
     response["X-Content-Type-Options"] = "nosniff"
     return response
-
-@require_http_methods(["GET", "POST"])
-def edit_venue(request, pk):
-    """Mengubah data venue hanya untuk pemilik atau staff."""
-    venue = get_object_or_404(Venue, pk=pk)
-    
-    # --- PROTEKSI BACKEND (HTTP 403) ---
-    error_response = venue_access_error(request, venue)
-    if error_response:
-        return error_response
-
-    if request.method == "POST":
-        # Jalankan logic form/update venue di sini
-        # Contoh: form = VenueForm(request.POST, instance=venue) ...
-        messages.success(request, "Venue berhasil diperbarui.")
-        return redirect("venue_detail", pk=venue.pk) # Sesuaikan nama URL detail venue Anda
-        
-    context = {
-        **layout_context(request, venue),
-        "venue": venue,
-    }
-    return render(request, "venue/edit.html", context)
-
-
-@require_http_methods(["POST"])
-def delete_venue(request, pk):
-    """Menghapus venue hanya untuk pemilik atau staff."""
-    venue = get_object_or_404(Venue, pk=pk)
-    
-    # --- PROTEKSI BACKEND (HTTP 403) ---
-    error_response = venue_access_error(request, venue)
-    if error_response:
-        return error_response
-
-    venue.delete()
-    messages.success(request, "Venue berhasil dihapus.")
-    return redirect("daftar") # Kembali ke halaman utama/daftar
-

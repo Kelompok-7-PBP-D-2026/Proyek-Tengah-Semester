@@ -121,7 +121,7 @@ Parameter daftar: `q` untuk judul, `status` untuk status laporan, dan `page` unt
 
 ## API untuk aplikasi mobile
 
-Endpoint DRF di bawah `/laporan/api/laporan/` dipakai aplikasi Flutter (repositori `Proyek-Akhir-Semester`). Autentikasi memakai sesi login yang sama dengan modul lain. Metode POST, PUT, PATCH, dan DELETE wajib menyertakan header `X-CSRFToken`. Semua endpoint hanya untuk **akun admin aktif**, kecuali `akses/`.
+Endpoint DRF di bawah `/laporan/api/laporan/` dipakai aplikasi Flutter (repositori `Proyek-Akhir-Semester`). Autentikasi memakai sesi login yang sama dengan modul lain. Metode POST, PUT, PATCH, dan DELETE wajib menyertakan header `X-CSRFToken`. Semua endpoint hanya untuk **akun admin aktif**, kecuali `ringkasan/` dan `akses/`.
 
 | URL | Metode | Fungsi |
 | --- | --- | --- |
@@ -132,6 +132,7 @@ Endpoint DRF di bawah `/laporan/api/laporan/` dipakai aplikasi Flutter (reposito
 | `/laporan/api/laporan/<id>/` | DELETE | Hapus laporan |
 | `/laporan/api/laporan/<id>/hitung-ulang/` | POST | Ambil data klaim terbaru |
 | `/laporan/api/laporan/pratinjau/` | GET | Angka perhitungan tanpa menyimpan (`periode_mulai`, `periode_selesai`) |
+| `/laporan/api/laporan/ringkasan/` | GET | Ringkasan dampak tahun berjalan tanpa menyimpan, dapat dipanggil pengguna login mana pun |
 | `/laporan/api/laporan/akses/` | GET | `{"admin": true}` atau `{"admin": false}`, dapat dipanggil pengguna login mana pun |
 
 Isi permintaan buat dan ubah: `judul` (opsional, otomatis jika kosong), `periode_mulai` dan `periode_selesai` (format `YYYY-MM-DD`), serta `catatan` (opsional). Field lain diabaikan, sehingga hasil perhitungan dan pembuat laporan tidak dapat diatur dari klien.

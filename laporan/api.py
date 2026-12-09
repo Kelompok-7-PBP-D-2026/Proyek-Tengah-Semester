@@ -1,9 +1,9 @@
 """Viewset DRF modul Laporan Dampak (dipakai aplikasi mobile Flutter).
 
-Semua endpoint hanya untuk akun admin aktif (``is_staff`` atau
-``is_superuser``), sama seperti halaman web. Satu-satunya pengecualian adalah
-``GET /laporan/api/laporan/akses/`` yang boleh dipanggil pengguna login mana pun
-agar aplikasi tahu perlu menampilkan menu laporan atau tidak.
+Sebagian besar endpoint hanya untuk akun admin aktif (``is_staff`` atau
+``is_superuser``), sama seperti halaman web. Pengecualiannya adalah
+``GET /laporan/api/laporan/akses/`` dan ``GET /laporan/api/laporan/ringkasan/``
+yang dapat dipanggil pengguna login mana pun (donor, penerima, maupun admin).
 
 Masukan divalidasi oleh ``LaporanForm`` yang sama dengan halaman web, dan
 aturan perhitungan (snapshot, hitung ulang, gagal tidak menimpa hasil lama)
@@ -18,18 +18,22 @@ Endpoint (prefix ``/laporan/api/laporan/``):
     DELETE /<id>/             hapus
     POST   /<id>/hitung-ulang/ ambil data klaim terbaru
     GET    /pratinjau/?periode_mulai=&periode_selesai=   angka tanpa menyimpan
+    GET    /ringkasan/        ringkasan dampak tahun berjalan untuk semua pengguna login
     GET    /akses/            {"admin": true|false}
 """
+from datetime import date
 import logging
 
 from django.db import transaction
 from django.http import Http404
+from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from .forms import FilterLaporanForm, LaporanForm, PeriodeLaporanForm
+from .klaim_adapter import REPORT_TIME_ZONE
 from .models import Laporan
 from .permissions import is_admin
 from .serializers import LaporanRingkasSerializer, LaporanSerializer
@@ -63,6 +67,15 @@ def _errors_response(form):
 
 def _gagal_hitung(pesan):
     return Response({"detail": pesan}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+def _ringkasan_payload(hasil):
+    return {
+        "total_porsi": hasil.total_porsi,
+        "jumlah_donor": hasil.jumlah_donor,
+        "jumlah_penerima": hasil.jumlah_penerima,
+        "jumlah_klaim": hasil.jumlah_klaim,
+    }
 
 
 class LaporanViewSet(viewsets.GenericViewSet):
@@ -179,12 +192,27 @@ class LaporanViewSet(viewsets.GenericViewSet):
         except AGGREGATION_ERRORS:
             logger.warning("Pratinjau laporan lewat API belum tersedia", exc_info=True)
             return _gagal_hitung("Pratinjau belum tersedia. Silakan coba lagi.")
+        return Response(_ringkasan_payload(hasil))
+
+    @action(
+        detail=False,
+        methods=["get"],
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def ringkasan(self, request):
+        year = timezone.localdate(timezone=REPORT_TIME_ZONE).year
+        periode_mulai = date(year, 1, 1)
+        periode_selesai = date(year, 12, 31)
+        try:
+            hasil = ringkasan_periode(periode_mulai, periode_selesai)
+        except AGGREGATION_ERRORS:
+            logger.warning("Ringkasan dampak lewat API belum tersedia", exc_info=True)
+            return _gagal_hitung("Ringkasan dampak belum tersedia. Silakan coba lagi.")
         return Response(
             {
-                "total_porsi": hasil.total_porsi,
-                "jumlah_donor": hasil.jumlah_donor,
-                "jumlah_penerima": hasil.jumlah_penerima,
-                "jumlah_klaim": hasil.jumlah_klaim,
+                "periode_mulai": periode_mulai.isoformat(),
+                "periode_selesai": periode_selesai.isoformat(),
+                **_ringkasan_payload(hasil),
             }
         )
 

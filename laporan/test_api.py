@@ -88,6 +88,7 @@ class LaporanApiTests(TestCase):
             ("delete", self.detail()),
             ("post", f"{self.detail()}hitung-ulang/"),
             ("get", f"{BASE}pratinjau/"),
+            ("get", f"{BASE}ringkasan/"),
             ("get", f"{BASE}akses/"),
         ]:
             with self.subTest(method=method, url=url):
@@ -115,6 +116,29 @@ class LaporanApiTests(TestCase):
         self.assertEqual(self.client.get(f"{BASE}akses/").json(), {"admin": True})
         self.client.force_login(self.biasa)
         self.assertEqual(self.client.get(f"{BASE}akses/").json(), {"admin": False})
+
+    def test_ringkasan_dapat_diakses_pengguna_biasa_dan_admin(self):
+        for akun in (self.biasa, self.admin):
+            with self.subTest(user=akun.username):
+                self.client.force_login(akun)
+                response = self.client.get(f"{BASE}ringkasan/")
+                self.assertEqual(response.status_code, 200)
+                data = response.json()
+                self.assertEqual(data["total_porsi"], 25)
+                self.assertEqual(data["jumlah_donor"], 1)
+                self.assertEqual(data["jumlah_penerima"], 7)
+                self.assertEqual(data["jumlah_klaim"], 9)
+                self.assertIn("periode_mulai", data)
+                self.assertIn("periode_selesai", data)
+                self.assertNotIn("rincian_donor", data)
+
+    def test_ringkasan_gagal_503(self):
+        self.client.force_login(self.biasa)
+        with self.settings(LAPORAN_AGGREGATOR=PROVIDER_GAGAL), self.assertLogs(
+            "laporan.api", "WARNING"
+        ):
+            response = self.client.get(f"{BASE}ringkasan/")
+        self.assertEqual(response.status_code, 503)
 
     def test_admin_nonaktif_ditolak(self):
         self.admin.is_active = False
